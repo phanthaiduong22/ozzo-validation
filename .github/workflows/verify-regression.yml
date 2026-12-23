@@ -1,0 +1,52 @@
+name: Verify regression
+on:
+  push:
+    branches: [verify/defined-byte-slice]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8
+        with:
+          ref: 663e9ad4a645b044d466d9430d5d65d5a925a500
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c
+        with:
+          go-version: stable
+          cache: false
+      - name: Check revision and formatting
+        run: |
+          go version
+          git log -1 --format='%H %an <%ae> %cn <%ce>'
+          test "$(git rev-parse HEAD)" = "663e9ad4a645b044d466d9430d5d65d5a925a500"
+          test "$(git rev-parse HEAD^)" = "a3158d23487dad0e5785ebabb530891c17cd49e2"
+          test -z "$(gofmt -l util.go util_test.go)"
+      - name: Reproduce on the original code with the new test
+        run: |
+          git restore --source=HEAD^ -- util.go
+          if go test -count=1 -v -run '^TestDefinedByteSlice$' . > "$RUNNER_TEMP/before.log" 2>&1; then
+            cat "$RUNNER_TEMP/before.log"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/before.log"
+          grep -F -- '--- FAIL: TestDefinedByteSlice' "$RUNNER_TEMP/before.log"
+          git restore -- util.go
+          git diff --exit-code
+      - name: Verify the fix
+        run: |
+          go test -count=1 -v -run '^TestDefinedByteSlice$' .
+          go vet ./...
+          go fmt ./...
+          git diff --exit-code
+          go build ./...
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a
+        with:
+          version: v2.15.0
+          args: --timeout=5m
+          skip-cache: true
+      - name: Run the suite with the race detector
+        run: go test -race -count=1 ./...
